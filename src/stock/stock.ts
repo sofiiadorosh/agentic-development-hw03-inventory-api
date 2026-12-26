@@ -69,13 +69,18 @@ export type FindProductResult =
 export type RecordMovementResult =
   | { ok: true; movement: StockMovement }
   | { ok: false; reason: 'invalid'; error: z.ZodError }
-  | { ok: false; reason: 'product-not-found' };
+  | { ok: false; reason: 'product-not-found' }
+  | { ok: false; reason: 'insufficient-stock'; available: number };
 
 export interface Stock {
   registerProduct(input: unknown): RegisterProductResult;
   findProduct(id: string): FindProductResult;
   recordReceipt(id: string, input: unknown, recordedBy: Employee): RecordMovementResult;
+  recordWriteOff(id: string, input: unknown, recordedBy: Employee): RecordMovementResult;
 }
+
+type DbTransaction = Parameters<Parameters<Db['transaction']>[0]>[0];
+type Executor = Db | DbTransaction;
 
 const PRODUCT_ID_PATTERN = /^[1-9][0-9]*$/;
 
@@ -86,8 +91,8 @@ function parseProductId(id: string): number | null {
 }
 
 export function createStock(db: Db, { now }: { now: () => Date }): Stock {
-  function productExists(productId: number): boolean {
-    const row = db
+  function productExists(executor: Executor, productId: number): boolean {
+    const row = executor
       .select({ id: products.id })
       .from(products)
       .where(eq(products.id, productId))
@@ -95,8 +100,8 @@ export function createStock(db: Db, { now }: { now: () => Date }): Stock {
     return row !== undefined;
   }
 
-  function stockLevelThousandths(productId: number): number {
-    const row = db
+  function stockLevelThousandths(executor: Executor, productId: number): number {
+    const row = executor
       .select({
         total: sql<number>`coalesce(sum(case ${stockMovements.type}
           when 'receipt' then ${stockMovements.quantityThousandths}
@@ -106,6 +111,66 @@ export function createStock(db: Db, { now }: { now: () => Date }): Stock {
       .where(eq(stockMovements.productId, productId))
       .get();
     return row?.total ?? 0;
+  }
+
+  function recordMovement(
+    type: MovementType,
+    id: string,
+    input: unknown,
+    recordedBy: Employee,
+  ): RecordMovementResult {
+    const productId = parseProductId(id);
+    if (productId === null) return { ok: false, reason: 'product-not-found' };
+
+    // The body must stay synchronous: better-sqlite3 runs it as one SQLite transaction,
+    // so a Write-off's Stock Level check and its insert cannot interleave with another.
+    return db.transaction(
+      (tx): RecordMovementResult => {
+        if (!productExists(tx, productId)) return { ok: false, reason: 'product-not-found' };
+
+        const parsed = newMovementSchema.safeParse(input);
+        if (!parsed.success) return { ok: false, reason: 'invalid', error: parsed.error };
+        const { quantity: quantityThousandths, note } = parsed.data;
+
+        if (type === 'write-off') {
+          const available = stockLevelThousandths(tx, productId);
+          if (quantityThousandths > available) {
+            return {
+              ok: false,
+              reason: 'insufficient-stock',
+              available: fromThousandths(available),
+            };
+          }
+        }
+
+        const [row] = tx
+          .insert(stockMovements)
+          .values({
+            productId,
+            type,
+            quantityThousandths,
+            note: note || null,
+            recordedBy: recordedBy.id,
+            recordedAt: now(),
+          })
+          .returning()
+          .all();
+        if (!row) throw new Error('Insert returned no row');
+
+        return {
+          ok: true,
+          movement: {
+            id: row.id,
+            type: row.type,
+            quantity: fromThousandths(row.quantityThousandths),
+            note: row.note,
+            recordedAt: row.recordedAt,
+            recordedBy: { id: recordedBy.id, name: recordedBy.name },
+          },
+        };
+      },
+      { behavior: 'immediate' },
+    );
   }
 
   return {
@@ -140,45 +205,16 @@ export function createStock(db: Db, { now }: { now: () => Date }): Stock {
       return {
         ok: true,
         product,
-        stockLevel: fromThousandths(stockLevelThousandths(productId)),
+        stockLevel: fromThousandths(stockLevelThousandths(db, productId)),
       };
     },
 
     recordReceipt(id, input, recordedBy) {
-      const productId = parseProductId(id);
-      if (productId === null || !productExists(productId)) {
-        return { ok: false, reason: 'product-not-found' };
-      }
+      return recordMovement('receipt', id, input, recordedBy);
+    },
 
-      const parsed = newMovementSchema.safeParse(input);
-      if (!parsed.success) return { ok: false, reason: 'invalid', error: parsed.error };
-      const { quantity: quantityThousandths, note } = parsed.data;
-
-      const [row] = db
-        .insert(stockMovements)
-        .values({
-          productId,
-          type: 'receipt',
-          quantityThousandths,
-          note: note || null,
-          recordedBy: recordedBy.id,
-          recordedAt: now(),
-        })
-        .returning()
-        .all();
-      if (!row) throw new Error('Insert returned no row');
-
-      return {
-        ok: true,
-        movement: {
-          id: row.id,
-          type: row.type,
-          quantity: fromThousandths(row.quantityThousandths),
-          note: row.note,
-          recordedAt: row.recordedAt,
-          recordedBy: { id: recordedBy.id, name: recordedBy.name },
-        },
-      };
+    recordWriteOff(id, input, recordedBy) {
+      return recordMovement('write-off', id, input, recordedBy);
     },
   };
 }

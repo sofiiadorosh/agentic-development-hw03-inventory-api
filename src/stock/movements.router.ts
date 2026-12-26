@@ -1,21 +1,32 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { currentEmployee } from '../auth/authenticate.js';
-import type { Stock } from './stock.js';
+import type { RecordMovementResult, Stock } from './stock.js';
 
 export function createMovementsRouter(stock: Stock): Router {
   const router = Router();
 
   router.post('/products/:id/receipts', (req, res) => {
     const result = stock.recordReceipt(req.params.id, req.body, currentEmployee(req));
-    if (result.ok) {
-      res.status(201).json(result.movement);
-    } else if (result.reason === 'product-not-found') {
-      res.status(404).json({ error: 'Product not found' });
-    } else {
-      res.status(400).json({ error: 'Validation failed', details: z.flattenError(result.error) });
-    }
+    sendMovementResult(res, result);
+  });
+
+  router.post('/products/:id/write-offs', (req, res) => {
+    const result = stock.recordWriteOff(req.params.id, req.body, currentEmployee(req));
+    sendMovementResult(res, result);
   });
 
   return router;
+}
+
+function sendMovementResult(res: Response, result: RecordMovementResult): void {
+  if (result.ok) {
+    res.status(201).json(result.movement);
+  } else if (result.reason === 'product-not-found') {
+    res.status(404).json({ error: 'Product not found' });
+  } else if (result.reason === 'insufficient-stock') {
+    res.status(409).json({ error: 'Insufficient stock', available: result.available });
+  } else {
+    res.status(400).json({ error: 'Validation failed', details: z.flattenError(result.error) });
+  }
 }

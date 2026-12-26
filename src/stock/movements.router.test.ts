@@ -7,7 +7,7 @@ import { createTestApp, createTestEmployee, getAs, signIn } from '../test/helper
 const FLOUR = { name: 'Wheat flour', sku: 'FL-1', unit: 'kg' };
 const NOW = new Date('2026-03-14T09:26:53.589Z');
 
-describe('Receipts', () => {
+describe('Stock Movements', () => {
   let database: Database;
   let app: Express;
   let token: string;
@@ -28,13 +28,25 @@ describe('Receipts', () => {
     database.sqlite.close();
   });
 
-  function recordReceipt(
+  type MovementPath = 'receipts' | 'write-offs';
+  type RecordOptions = { as?: string | null; productId?: number | string };
+
+  function record(
+    path: MovementPath,
     body: object,
-    { as = token, productId = 1 }: { as?: string | null; productId?: number | string } = {},
+    { as = token, productId = 1 }: RecordOptions = {},
   ) {
-    const req = request(app).post(`/products/${productId}/receipts`);
+    const req = request(app).post(`/products/${productId}/${path}`);
     if (as !== null) req.set('Authorization', `Bearer ${as}`);
     return req.send(body);
+  }
+
+  function recordReceipt(body: object, options?: RecordOptions) {
+    return record('receipts', body, options);
+  }
+
+  function recordWriteOff(body: object, options?: RecordOptions) {
+    return record('write-offs', body, options);
   }
 
   async function stockLevel(productId = 1) {
@@ -158,6 +170,138 @@ describe('Receipts', () => {
 
       expect(response.status).toBe(404);
       expect(response.body).toEqual({ error: 'Product not found' });
+    });
+  });
+
+  describe('POST /products/:id/write-offs', () => {
+    it('records the Write-off and returns it as stored', async () => {
+      await recordReceipt({ quantity: 12 });
+
+      const response = await recordWriteOff({ quantity: 2.5, note: 'Damaged' });
+
+      expect(response.status).toBe(201);
+      expect(response.body).toEqual({
+        id: 2,
+        type: 'write-off',
+        quantity: 2.5,
+        note: 'Damaged',
+        recordedAt: '2026-03-14T09:26:53.589Z',
+        recordedBy: { id: 1, name: 'Olena' },
+      });
+    });
+
+    it('lowers the Stock Level by the quantity', async () => {
+      await recordReceipt({ quantity: 1 });
+
+      await recordWriteOff({ quantity: 0.7 });
+
+      expect(await stockLevel()).toBe(0.3);
+    });
+
+    it('refuses a Write-off greater than the Stock Level and records nothing', async () => {
+      await recordReceipt({ quantity: 2.5 });
+
+      const response = await recordWriteOff({ quantity: 2.501 });
+
+      expect(response.status).toBe(409);
+      expect(response.body).toEqual({ error: 'Insufficient stock', available: 2.5 });
+      expect(await stockLevel()).toBe(2.5);
+    });
+
+    it('refuses a Write-off on a Product with no movements with nothing available', async () => {
+      const response = await recordWriteOff({ quantity: 1 });
+
+      expect(response.status).toBe(409);
+      expect(response.body).toEqual({ error: 'Insufficient stock', available: 0 });
+      expect(await stockLevel()).toBe(0);
+    });
+
+    it('accepts a Write-off of exactly the Stock Level and leaves zero', async () => {
+      await recordReceipt({ quantity: 0.1 });
+      await recordReceipt({ quantity: 0.2 });
+
+      const response = await recordWriteOff({ quantity: 0.3 });
+
+      expect(response.status).toBe(201);
+      expect(await stockLevel()).toBe(0);
+    });
+
+    it('lets only one of two parallel Write-offs through when together they exceed the Stock Level', async () => {
+      await recordReceipt({ quantity: 10 });
+
+      const responses = await Promise.all([
+        recordWriteOff({ quantity: 6 }),
+        recordWriteOff({ quantity: 6 }),
+      ]);
+
+      expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+      expect(responses.find((response) => response.status === 409)?.body).toEqual({
+        error: 'Insufficient stock',
+        available: 4,
+      });
+      expect(await stockLevel()).toBe(4);
+    });
+
+    it('records the Employee whose Session sent the request, whatever the body says', async () => {
+      const TARAS = { email: 'taras@shop.com', name: 'Taras', password: 'battery-staple' };
+      await createTestEmployee(database.db, TARAS);
+      const tarasToken = await signIn(app, TARAS.email, TARAS.password);
+      await recordReceipt({ quantity: 5 });
+
+      const response = await recordWriteOff(
+        { quantity: 1, recordedBy: { id: 1, name: 'Olena' }, recordedAt: '2000-01-01T00:00:00Z' },
+        { as: tarasToken },
+      );
+
+      expect(response.status).toBe(201);
+      expect(response.body.recordedBy).toEqual({ id: 2, name: 'Taras' });
+      expect(response.body.recordedAt).toBe('2026-03-14T09:26:53.589Z');
+    });
+
+    it.each([
+      ['a zero quantity', { quantity: 0 }],
+      ['a negative quantity', { quantity: -1 }],
+      ['a quantity with 4 decimal places', { quantity: 1.0001 }],
+      ['a quantity given as a string', { quantity: '5' }],
+      ['a missing quantity', {}],
+      ['a note longer than 500 characters', { quantity: 1, note: 'a'.repeat(501) }],
+    ])('rejects %s as a validation error and records nothing', async (_label, body) => {
+      await recordReceipt({ quantity: 5 });
+
+      const response = await recordWriteOff(body);
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: 'Validation failed', details: expect.anything() });
+      expect(await stockLevel()).toBe(5);
+    });
+
+    it('returns the note as null when it is empty after trimming', async () => {
+      await recordReceipt({ quantity: 5 });
+
+      const response = await recordWriteOff({ quantity: 1, note: '   ' });
+
+      expect(response.status).toBe(201);
+      expect(response.body.note).toBeNull();
+    });
+
+    it.each([
+      ['an unknown id', 99],
+      ['a non-numeric id', 'abc'],
+    ])('answers 404 for %s', async (_label, productId) => {
+      const response = await recordWriteOff({ quantity: 1 }, { productId });
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ error: 'Product not found' });
+    });
+
+    it('rejects a request without a token and records nothing', async () => {
+      await recordReceipt({ quantity: 5 });
+
+      const response = await recordWriteOff({ quantity: 1 }, { as: null });
+
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({ error: 'Unauthorized' });
+      expect(await stockLevel()).toBe(5);
     });
   });
 

@@ -210,6 +210,25 @@ curl -X POST http://localhost:3000/products/1/receipts \
   -d '{"quantity":2.5,"note":"Delivery note 4711"}'
 ```
 
+### `POST /products/:id/write-offs`
+
+Records a Write-off: goods of the Product leaving the warehouse. The Product's Stock Level drops by the quantity. The Stock Level can never go below zero: a Write-off greater than the current Stock Level is refused and nothing is recorded. A Write-off of exactly the Stock Level is allowed and leaves `0`. The check and the insert run in one database transaction, so two Write-offs sent at the same moment cannot together go below zero.
+
+Body: `{ "quantity": number, "note"?: string }`, with the same rules for `quantity` and `note` as Receipts (`note` might say, for example, `"damaged"`). As for Receipts, the Employee and the time are never taken from the body: the Write-off is recorded in the name of the Employee whose token sent the request, at the time the server received it.
+
+- `201 { "id", "type": "write-off", "quantity": number, "note": string | null, "recordedAt": ISO-8601 string, "recordedBy": { "id", "name" } }`
+- `409 { "error": "Insufficient stock", "available": number }` when the quantity is greater than the Stock Level; `available` is the current Stock Level (`0` for a Product with no movements). Nothing is recorded
+- `404 { "error": "Product not found" }` for an unknown Product
+- `400 { "error": "Validation failed", "details": ... }` for a malformed body or an invalid quantity. Nothing is recorded
+- `401 { "error": "Unauthorized" }` without a valid token. Nothing is recorded
+
+```sh
+curl -X POST http://localhost:3000/products/1/write-offs \
+  -H 'Authorization: Bearer <token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"quantity":1,"note":"Damaged"}'
+```
+
 ## Project structure
 
 ```
@@ -221,7 +240,7 @@ src/
   health/         # GET /health
   auth/           # password hashing, credentials, Sessions, login, logout, /auth/me, authentication middleware
   employees/      # Employee shape, employee creation module, POST /employees and the employee:create CLI
-  stock/          # Units, quantities, the stock module (Products, Receipts, Stock Level) and its routes
+  stock/          # Units, quantities, the stock module (Products, Receipts, Write-offs, Stock Level) and its routes
   test/           # shared test helpers (not part of the build)
 drizzle/          # generated SQL migrations
 ```
