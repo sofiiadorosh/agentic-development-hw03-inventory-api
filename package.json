@@ -17,7 +17,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "employee:create": "node --env-file-if-exists=.env dist/employees/create-employee.main.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
