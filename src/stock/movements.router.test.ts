@@ -6,6 +6,7 @@ import { createTestApp, createTestEmployee, getAs, signIn } from '../test/helper
 
 const FLOUR = { name: 'Wheat flour', sku: 'FL-1', unit: 'kg' };
 const NOW = new Date('2026-03-14T09:26:53.589Z');
+const TARAS = { email: 'taras@shop.com', name: 'Taras', password: 'battery-staple' };
 
 describe('Stock Movements', () => {
   let database: Database;
@@ -243,7 +244,6 @@ describe('Stock Movements', () => {
     });
 
     it('records the Employee whose Session sent the request, whatever the body says', async () => {
-      const TARAS = { email: 'taras@shop.com', name: 'Taras', password: 'battery-staple' };
       await createTestEmployee(database.db, TARAS);
       const tarasToken = await signIn(app, TARAS.email, TARAS.password);
       await recordReceipt({ quantity: 5 });
@@ -306,8 +306,6 @@ describe('Stock Movements', () => {
   });
 
   describe('who recorded it', () => {
-    const TARAS = { email: 'taras@shop.com', name: 'Taras', password: 'battery-staple' };
-
     it('is the Employee whose Session sent the request, whatever the body says', async () => {
       await createTestEmployee(database.db, TARAS);
       const tarasToken = await signIn(app, TARAS.email, TARAS.password);
@@ -345,6 +343,135 @@ describe('Stock Movements', () => {
       expect(response.status).toBe(401);
       expect(response.body).toEqual({ error: 'Unauthorized' });
       expect(await stockLevel()).toBe(0);
+    });
+  });
+
+  describe('GET /products/:id/movements', () => {
+    function history(productId: number | string = 1, as: string | null = token) {
+      const req = request(app).get(`/products/${productId}/movements`);
+      if (as !== null) req.set('Authorization', `Bearer ${as}`);
+      return req;
+    }
+
+    it('returns an empty array for a Product with no movements', async () => {
+      const response = await history();
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual([]);
+    });
+
+    it.each([
+      ['an unknown id', 999],
+      ['an id that is not a positive integer', 'abc'],
+    ])('answers 404 for %s', async (_label, productId) => {
+      const response = await history(productId);
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ error: 'Product not found' });
+    });
+
+    it('lists Receipts and Write-offs newest first, each with who recorded it and the Stock Level right after it', async () => {
+      await createTestEmployee(database.db, TARAS);
+      const tarasToken = await signIn(app, TARAS.email, TARAS.password);
+
+      await recordReceipt({ quantity: 10, note: 'Delivery note 4711' });
+      await recordWriteOff({ quantity: 2.5, note: 'Damaged' }, { as: tarasToken });
+      await recordReceipt({ quantity: 0.125 }, { as: tarasToken });
+      await recordWriteOff({ quantity: 7.625 });
+
+      const response = await history();
+
+      const olena = { id: 1, name: 'Olena' };
+      const taras = { id: 2, name: 'Taras' };
+      const recordedAt = '2026-03-14T09:26:53.589Z';
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual([
+        {
+          id: 4,
+          type: 'write-off',
+          quantity: 7.625,
+          note: null,
+          recordedAt,
+          recordedBy: olena,
+          stockLevelAfter: 0,
+        },
+        {
+          id: 3,
+          type: 'receipt',
+          quantity: 0.125,
+          note: null,
+          recordedAt,
+          recordedBy: taras,
+          stockLevelAfter: 7.625,
+        },
+        {
+          id: 2,
+          type: 'write-off',
+          quantity: 2.5,
+          note: 'Damaged',
+          recordedAt,
+          recordedBy: taras,
+          stockLevelAfter: 7.5,
+        },
+        {
+          id: 1,
+          type: 'receipt',
+          quantity: 10,
+          note: 'Delivery note 4711',
+          recordedAt,
+          recordedBy: olena,
+          stockLevelAfter: 10,
+        },
+      ]);
+    });
+
+    it('leaves out a refused Write-off, so the newest entry shows the current Stock Level', async () => {
+      await recordReceipt({ quantity: 3 });
+      const refused = await recordWriteOff({ quantity: 5 });
+      await recordWriteOff({ quantity: 1 });
+
+      const response = await history();
+
+      expect(refused.status).toBe(409);
+      expect(response.status).toBe(200);
+      expect(
+        response.body.map((entry: { type: string; quantity: number; stockLevelAfter: number }) => [
+          entry.type,
+          entry.quantity,
+          entry.stockLevelAfter,
+        ]),
+      ).toEqual([
+        ['write-off', 1, 2],
+        ['receipt', 3, 3],
+      ]);
+      expect(await stockLevel()).toBe(2);
+    });
+
+    it('lists only the movements of the requested Product', async () => {
+      await request(app)
+        .post('/products')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Milk', sku: 'MI-1', unit: 'l' });
+      await recordReceipt({ quantity: 4 });
+      await recordReceipt({ quantity: 9 }, { productId: 2 });
+
+      const response = await history(1);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveLength(1);
+      expect(response.body[0]).toMatchObject({ quantity: 4, stockLevelAfter: 4 });
+    });
+
+    it.each([
+      ['without a token', null],
+      ['with a token that was never issued', 'bm90LWEtcmVhbC10b2tlbg'],
+    ])('answers 401 %s', async (_label, bearer) => {
+      await recordReceipt({ quantity: 1 });
+
+      const response = await history(1, bearer);
+
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({ error: 'Unauthorized' });
     });
   });
 });

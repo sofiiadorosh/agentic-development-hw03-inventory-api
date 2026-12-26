@@ -16,6 +16,15 @@ export function createMovementsRouter(stock: Stock): Router {
     sendMovementResult(res, result);
   });
 
+  router.get('/products/:id/movements', (req, res) => {
+    const result = stock.listMovements(req.params.id);
+    if (result.ok) {
+      res.status(200).json(result.movements);
+    } else {
+      res.status(404).json({ error: 'Product not found' });
+    }
+  });
+
   return router;
 }
 

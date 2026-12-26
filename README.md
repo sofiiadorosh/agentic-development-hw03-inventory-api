@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. An Express server with a SQLite database (via Drizzle), Employee sign-in with server-side Sessions, Product registration, Receipts, automated tests and a health check.
+Inventory tracking API for a small shop. An Express server with a SQLite database (via Drizzle), Employee sign-in with server-side Sessions, Product registration, Receipts and Write-offs, Stock Levels, movement history, automated tests and a health check.
 
 ## Stack
 
@@ -229,6 +229,19 @@ curl -X POST http://localhost:3000/products/1/write-offs \
   -d '{"quantity":1,"note":"Damaged"}'
 ```
 
+### `GET /products/:id/movements`
+
+Returns every Stock Movement of one Product, newest first, so the history explains the current Stock Level. Each entry shows who recorded it and `stockLevelAfter`, the Product's Stock Level right after that movement. It is computed from the movements in the order they were recorded, so the newest entry's `stockLevelAfter` equals the Product's current Stock Level. A refused Write-off is never recorded and does not appear.
+
+- `200 [{ "id", "type": "receipt" | "write-off", "quantity": number, "note": string | null, "recordedAt": ISO-8601 string, "recordedBy": { "id", "name" }, "stockLevelAfter": number }]`; `[]` for a Product with no movements
+- `404 { "error": "Product not found" }` for an unknown Product, and for an id that is not a positive integer
+- `401 { "error": "Unauthorized" }` without a valid token
+
+```sh
+curl http://localhost:3000/products/1/movements \
+  -H 'Authorization: Bearer <token>'
+```
+
 ### `GET /stock-levels`
 
 Returns the current Stock Level of every Product at once, sorted by SKU. A Product that has never had a movement is listed with a Stock Level of `0`. As for `GET /products/:id`, each Stock Level is computed on the read from all of the Product's Receipts and Write-offs, fractional quantities included.
@@ -252,7 +265,7 @@ src/
   health/         # GET /health
   auth/           # password hashing, credentials, Sessions, login, logout, /auth/me, authentication middleware
   employees/      # Employee shape, employee creation module, POST /employees and the employee:create CLI
-  stock/          # Units, quantities, the stock module (Products, Receipts, Write-offs, Stock Level) and its routes
+  stock/          # Units, quantities, the stock module (Products, Receipts, Write-offs, Stock Level, movement history) and its routes
   test/           # shared test helpers (not part of the build)
 drizzle/          # generated SQL migrations
 ```

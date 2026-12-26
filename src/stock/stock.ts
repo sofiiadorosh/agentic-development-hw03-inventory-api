@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { isUniqueViolation } from '../db/errors.js';
-import { products, stockMovements } from '../db/schema.js';
+import { employees, products, stockMovements } from '../db/schema.js';
 import type { Employee } from '../employees/employee.js';
 import type { MovementType } from './movement-types.js';
 import { fromThousandths, quantitySchema } from './quantity.js';
@@ -72,6 +72,13 @@ export type RecordMovementResult =
   | { ok: false; reason: 'product-not-found' }
   | { ok: false; reason: 'insufficient-stock'; available: number };
 
+export interface MovementHistoryEntry extends StockMovement {
+  stockLevelAfter: number;
+}
+
+export type MovementHistoryResult =
+  { ok: true; movements: MovementHistoryEntry[] } | { ok: false; reason: 'product-not-found' };
+
 export interface ProductStockLevel {
   product: Product;
   stockLevel: number;
@@ -83,6 +90,7 @@ export interface Stock {
   listStockLevels(): ProductStockLevel[];
   recordReceipt(id: string, input: unknown, recordedBy: Employee): RecordMovementResult;
   recordWriteOff(id: string, input: unknown, recordedBy: Employee): RecordMovementResult;
+  listMovements(id: string): MovementHistoryResult;
 }
 
 const stockLevelThousandthsSql = sql<number>`coalesce(sum(case ${stockMovements.type}
@@ -236,6 +244,40 @@ export function createStock(db: Db, { now }: { now: () => Date }): Stock {
 
     recordWriteOff(id, input, recordedBy) {
       return recordMovement('write-off', id, input, recordedBy);
+    },
+
+    listMovements(id) {
+      const productId = parseProductId(id);
+      if (productId === null || !productExists(db, productId)) {
+        return { ok: false, reason: 'product-not-found' };
+      }
+
+      const rows = db
+        .select({
+          id: stockMovements.id,
+          type: stockMovements.type,
+          quantityThousandths: stockMovements.quantityThousandths,
+          note: stockMovements.note,
+          recordedAt: stockMovements.recordedAt,
+          recordedBy: { id: employees.id, name: employees.name },
+        })
+        .from(stockMovements)
+        .innerJoin(employees, eq(employees.id, stockMovements.recordedBy))
+        .where(eq(stockMovements.productId, productId))
+        .orderBy(stockMovements.id)
+        .all();
+
+      let levelThousandths = 0;
+      const movements = rows.map(({ quantityThousandths, ...movement }) => {
+        levelThousandths +=
+          movement.type === 'receipt' ? quantityThousandths : -quantityThousandths;
+        return {
+          ...movement,
+          quantity: fromThousandths(quantityThousandths),
+          stockLevelAfter: fromThousandths(levelThousandths),
+        };
+      });
+      return { ok: true, movements: movements.reverse() };
     },
   };
 }
