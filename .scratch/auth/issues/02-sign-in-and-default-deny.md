@@ -1,6 +1,6 @@
 # 02: Sign in and default-deny access
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** 01-create-employee-cli
 
