@@ -72,12 +72,22 @@ export type RecordMovementResult =
   | { ok: false; reason: 'product-not-found' }
   | { ok: false; reason: 'insufficient-stock'; available: number };
 
+export interface ProductStockLevel {
+  product: Product;
+  stockLevel: number;
+}
+
 export interface Stock {
   registerProduct(input: unknown): RegisterProductResult;
   findProduct(id: string): FindProductResult;
+  listStockLevels(): ProductStockLevel[];
   recordReceipt(id: string, input: unknown, recordedBy: Employee): RecordMovementResult;
   recordWriteOff(id: string, input: unknown, recordedBy: Employee): RecordMovementResult;
 }
+
+const stockLevelThousandthsSql = sql<number>`coalesce(sum(case ${stockMovements.type}
+  when 'receipt' then ${stockMovements.quantityThousandths}
+  else -${stockMovements.quantityThousandths} end), 0)`.mapWith(Number);
 
 type DbTransaction = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Executor = Db | DbTransaction;
@@ -102,11 +112,7 @@ export function createStock(db: Db, { now }: { now: () => Date }): Stock {
 
   function stockLevelThousandths(executor: Executor, productId: number): number {
     const row = executor
-      .select({
-        total: sql<number>`coalesce(sum(case ${stockMovements.type}
-          when 'receipt' then ${stockMovements.quantityThousandths}
-          else -${stockMovements.quantityThousandths} end), 0)`.mapWith(Number),
-      })
+      .select({ total: stockLevelThousandthsSql })
       .from(stockMovements)
       .where(eq(stockMovements.productId, productId))
       .get();
@@ -122,8 +128,6 @@ export function createStock(db: Db, { now }: { now: () => Date }): Stock {
     const productId = parseProductId(id);
     if (productId === null) return { ok: false, reason: 'product-not-found' };
 
-    // The body must stay synchronous: better-sqlite3 runs it as one SQLite transaction,
-    // so a Write-off's Stock Level check and its insert cannot interleave with another.
     return db.transaction(
       (tx): RecordMovementResult => {
         if (!productExists(tx, productId)) return { ok: false, reason: 'product-not-found' };
@@ -207,6 +211,23 @@ export function createStock(db: Db, { now }: { now: () => Date }): Stock {
         product,
         stockLevel: fromThousandths(stockLevelThousandths(db, productId)),
       };
+    },
+
+    listStockLevels() {
+      const rows = db
+        .select({
+          ...productColumns,
+          stockLevelThousandths: stockLevelThousandthsSql,
+        })
+        .from(products)
+        .leftJoin(stockMovements, eq(stockMovements.productId, products.id))
+        .groupBy(products.id)
+        .orderBy(products.sku)
+        .all();
+      return rows.map(({ stockLevelThousandths, ...product }) => ({
+        product,
+        stockLevel: fromThousandths(stockLevelThousandths),
+      }));
     },
 
     recordReceipt(id, input, recordedBy) {

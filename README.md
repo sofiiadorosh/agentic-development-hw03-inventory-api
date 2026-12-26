@@ -229,6 +229,18 @@ curl -X POST http://localhost:3000/products/1/write-offs \
   -d '{"quantity":1,"note":"Damaged"}'
 ```
 
+### `GET /stock-levels`
+
+Returns the current Stock Level of every Product at once, sorted by SKU. A Product that has never had a movement is listed with a Stock Level of `0`. As for `GET /products/:id`, each Stock Level is computed on the read from all of the Product's Receipts and Write-offs, fractional quantities included.
+
+- `200 [{ "product": { "id", "name", "sku", "unit" }, "stockLevel": number }]`, one entry per Product; `[]` when there are no Products
+- `401 { "error": "Unauthorized" }` without a valid token
+
+```sh
+curl http://localhost:3000/stock-levels \
+  -H 'Authorization: Bearer <token>'
+```
+
 ## Project structure
 
 ```
