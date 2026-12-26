@@ -3,6 +3,7 @@ import { z } from 'zod';
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   DATABASE_PATH: z.string().min(1).default('./data/inventory.db'),
+  SESSION_TTL_HOURS: z.coerce.number().positive().default(8),
 });
 
 export type Config = z.infer<typeof envSchema>;

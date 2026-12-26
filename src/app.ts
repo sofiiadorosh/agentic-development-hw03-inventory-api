@@ -1,25 +1,50 @@
 import express, { type ErrorRequestHandler, type Express } from 'express';
+import { authenticate } from './auth/authenticate.js';
+import { createLoginRouter } from './auth/login.router.js';
+import { createMeRouter } from './auth/me.router.js';
+import { createSessionStore } from './auth/sessions.js';
 import type { Db } from './db/client.js';
 import { createHealthRouter } from './health/health.router.js';
 
 export interface AppDependencies {
   db: Db;
+  sessionTtlHours: number;
+  now?: () => Date;
 }
 
-export function createApp({ db }: AppDependencies): Express {
+export function createApp({
+  db,
+  sessionTtlHours,
+  now = () => new Date(),
+}: AppDependencies): Express {
+  const sessions = createSessionStore(db, { ttlHours: sessionTtlHours, now });
   const app = express();
 
   app.use(createHealthRouter(db));
+  app.use(createLoginRouter(db, sessions));
+
+  app.use(authenticate(sessions));
+  app.use(express.json());
+
+  app.use(createMeRouter());
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });
   });
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+    if (isBodyParseError(err)) {
+      res.status(400).json({ error: 'Validation failed', details: { body: 'Invalid JSON' } });
+      return;
+    }
     console.error(err);
     res.status(500).json({ error: 'Internal Server Error' });
   };
   app.use(errorHandler);
 
   return app;
+}
+
+function isBodyParseError(err: unknown): boolean {
+  return (err as { type?: unknown } | null)?.type === 'entity.parse.failed';
 }

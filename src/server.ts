@@ -4,7 +4,7 @@ import { createDatabase } from './db/client.js';
 
 const config = loadConfig();
 const { db, sqlite } = createDatabase(config.DATABASE_PATH);
-const app = createApp({ db });
+const app = createApp({ db, sessionTtlHours: config.SESSION_TTL_HOURS });
 
 const server = app.listen(config.PORT, () => {
   console.log(`Inventory API listening on http://localhost:${config.PORT}`);

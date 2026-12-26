@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createApp } from '../app.js';
 import { createDatabase, type Database } from '../db/client.js';
+import { createTestApp } from '../test/helpers.js';
 
 describe('GET /health', () => {
   let database: Database;
@@ -13,7 +13,7 @@ describe('GET /health', () => {
   it('responds 200 when the database is reachable', async () => {
     database = createDatabase(':memory:');
 
-    const response = await request(createApp({ db: database.db })).get('/health');
+    const response = await request(createTestApp(database.db)).get('/health');
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'ok', database: 'ok' });
@@ -23,7 +23,7 @@ describe('GET /health', () => {
     database = createDatabase(':memory:');
     database.sqlite.close();
 
-    const response = await request(createApp({ db: database.db })).get('/health');
+    const response = await request(createTestApp(database.db)).get('/health');
 
     expect(response.status).toBe(503);
     expect(response.body).toEqual({ status: 'error', database: 'error' });

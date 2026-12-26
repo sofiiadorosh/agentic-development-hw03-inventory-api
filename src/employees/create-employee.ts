@@ -2,26 +2,17 @@ import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { employees } from '../db/schema.js';
 import { hashPassword } from '../auth/password.js';
+import { employeeColumns, employeeEmailSchema, type Employee } from './employee.js';
 
 const MIN_PASSWORD_LENGTH = 8;
 
 const newEmployeeSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .pipe(z.email())
-    .transform((email) => email.toLowerCase()),
+  email: employeeEmailSchema,
   name: z.string().trim().min(1, 'Name must not be empty'),
   password: z
     .string()
     .min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
 });
-
-export interface Employee {
-  id: number;
-  email: string;
-  name: string;
-}
 
 export type CreateEmployeeResult =
   | { ok: true; employee: Employee }
@@ -39,7 +30,7 @@ export async function createEmployee(db: Db, input: unknown): Promise<CreateEmpl
     const [employee] = db
       .insert(employees)
       .values({ email, name, passwordHash })
-      .returning({ id: employees.id, email: employees.email, name: employees.name })
+      .returning(employeeColumns)
       .all();
     if (!employee) throw new Error('Insert returned no row');
     return { ok: true, employee };

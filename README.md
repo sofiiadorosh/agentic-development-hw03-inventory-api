@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. This is the project skeleton: an Express server with a SQLite database (via Drizzle), automated tests and a health check. No business endpoints yet.
+Inventory tracking API for a small shop. An Express server with a SQLite database (via Drizzle), Employee sign-in with server-side Sessions, automated tests and a health check. No inventory endpoints yet.
 
 ## Stack
 
@@ -24,10 +24,11 @@ curl http://localhost:3000/health
 
 Environment variables, read from `.env` if it exists:
 
-| Variable        | Default               | Description                      |
-| --------------- | --------------------- | -------------------------------- |
-| `PORT`          | `3000`                | HTTP port                        |
-| `DATABASE_PATH` | `./data/inventory.db` | Path to the SQLite database file |
+| Variable            | Default               | Description                                                      |
+| ------------------- | --------------------- | ---------------------------------------------------------------- |
+| `PORT`              | `3000`                | HTTP port                                                        |
+| `DATABASE_PATH`     | `./data/inventory.db` | Path to the SQLite database file                                 |
+| `SESSION_TTL_HOURS` | `8`                   | How long a Session lasts after login, in hours (positive number) |
 
 ## Scripts
 
@@ -66,28 +67,63 @@ The script asks for the password at a `Password:` prompt without echoing it, so 
 
 On success it prints the new Employee's id, email and name and exits `0`. On invalid input or a duplicate email it prints the reason and exits `1`.
 
+## Authentication
+
+Every endpoint except `GET /health` and `POST /auth/login` requires a valid Session. Send the token from login with each request:
+
+```
+Authorization: Bearer <token>
+```
+
+A missing header, another scheme, or an unknown or expired token gets `401 { "error": "Unauthorized" }`. This also applies to routes that don't exist: an unknown route answers `401` without a token and `404 { "error": "Not Found" }` with a valid one.
+
+A Session lasts `SESSION_TTL_HOURS` (default 8) from login. Using it does not extend it. Each login creates a new Session and leaves the Employee's other Sessions working, so an Employee can be signed in on several devices at once. The database stores only the SHA-256 hash of each token.
+
+New routers mounted in `createApp` after the `authenticate` middleware are protected automatically. Their handlers get the signed-in Employee with `currentEmployee(req)` from `src/auth/authenticate.ts`.
+
 ## Endpoints
 
-### `GET /health`
+Request and response bodies are JSON. Errors have the shape `{ "error": "..." }`.
+
+### `GET /health` (public)
 
 Checks that the server is running and the database answers a query.
 
 - `200 { "status": "ok", "database": "ok" }`
 - `503 { "status": "error", "database": "error" }` when the database is unreachable
 
-Unknown routes respond `404 { "error": "Not Found" }`.
+### `POST /auth/login` (public)
+
+Body: `{ "email": string, "password": string }`. The email is matched regardless of letter case.
+
+- `200 { "token": string, "expiresAt": ISO-8601 string, "employee": { "id", "email", "name" } }`
+- `401 { "error": "Invalid email or password" }` for an unknown email or a wrong password
+- `400 { "error": "Validation failed", "details": ... }` for a malformed body
+
+```sh
+curl -X POST http://localhost:3000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"olena@shop.com","password":"..."}'
+```
+
+### `GET /auth/me`
+
+Returns the signed-in Employee.
+
+- `200 { "id", "email", "name" }`
 
 ## Project structure
 
 ```
 src/
-  app.ts          # createApp({ db }): Express app without listening
+  app.ts          # createApp({ db, sessionTtlHours, now? }): Express app without listening
   server.ts       # entry point: config, database, listen, graceful shutdown
   config.ts       # environment variables, validated with zod
   db/             # database client and Drizzle schema
   health/         # GET /health
-  auth/           # password hashing (login and sessions to follow)
-  employees/      # employee creation module and the employee:create CLI
+  auth/           # password hashing, credentials, Sessions, login, /auth/me, authentication middleware
+  employees/      # Employee shape, employee creation module and the employee:create CLI
+  test/           # shared test helpers (not part of the build)
 drizzle/          # generated SQL migrations
 ```
 
