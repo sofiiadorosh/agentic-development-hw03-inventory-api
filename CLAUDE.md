@@ -22,6 +22,10 @@ A ticket is a file at `.scratch/<feature>/issues/<NN>-<slug>.md`. Its ID is the 
    2. Set `Status: done` in the ticket's markdown file and commit that change on its own.
    3. Push the commits.
 
+### Completed features
+
+A feature is completed when every ticket in `.scratch/<feature>/issues/` has `Status: done`. Don't read a completed feature's `spec.md` or tickets: the code, `GLOSSARY.md` and `docs/adr/` already record what it built. Open them only if the user asks you to.
+
 ### Commit messages
 
 - Write them in English, in the [Conventional Commits](https://www.conventionalcommits.org/) format: `<type>(<scope>): <description>`.
