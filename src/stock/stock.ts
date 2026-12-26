@@ -1,8 +1,11 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { isUniqueViolation } from '../db/errors.js';
-import { products } from '../db/schema.js';
+import { products, stockMovements } from '../db/schema.js';
+import type { Employee } from '../employees/employee.js';
+import type { MovementType } from './movement-types.js';
+import { fromThousandths, quantitySchema } from './quantity.js';
 import { UNITS, type Unit } from './units.js';
 
 const MAX_NAME_LENGTH = 200;
@@ -35,6 +38,26 @@ const newProductSchema = z.object({
   unit: z.enum(UNITS),
 });
 
+export interface StockMovement {
+  id: number;
+  type: MovementType;
+  quantity: number;
+  note: string | null;
+  recordedAt: Date;
+  recordedBy: { id: number; name: string };
+}
+
+const MAX_NOTE_LENGTH = 500;
+
+const newMovementSchema = z.object({
+  quantity: quantitySchema,
+  note: z
+    .string()
+    .trim()
+    .max(MAX_NOTE_LENGTH, `Note must be at most ${MAX_NOTE_LENGTH} characters`)
+    .optional(),
+});
+
 export type RegisterProductResult =
   | { ok: true; product: Product }
   | { ok: false; reason: 'invalid'; error: z.ZodError }
@@ -43,10 +66,15 @@ export type RegisterProductResult =
 export type FindProductResult =
   { ok: true; product: Product; stockLevel: number } | { ok: false; reason: 'product-not-found' };
 
+export type RecordMovementResult =
+  | { ok: true; movement: StockMovement }
+  | { ok: false; reason: 'invalid'; error: z.ZodError }
+  | { ok: false; reason: 'product-not-found' };
+
 export interface Stock {
   registerProduct(input: unknown): RegisterProductResult;
-  /** Takes the id as it came in the URL: anything but a positive integer is not found. */
   findProduct(id: string): FindProductResult;
+  recordReceipt(id: string, input: unknown, recordedBy: Employee): RecordMovementResult;
 }
 
 const PRODUCT_ID_PATTERN = /^[1-9][0-9]*$/;
@@ -58,6 +86,28 @@ function parseProductId(id: string): number | null {
 }
 
 export function createStock(db: Db, { now }: { now: () => Date }): Stock {
+  function productExists(productId: number): boolean {
+    const row = db
+      .select({ id: products.id })
+      .from(products)
+      .where(eq(products.id, productId))
+      .get();
+    return row !== undefined;
+  }
+
+  function stockLevelThousandths(productId: number): number {
+    const row = db
+      .select({
+        total: sql<number>`coalesce(sum(case ${stockMovements.type}
+          when 'receipt' then ${stockMovements.quantityThousandths}
+          else -${stockMovements.quantityThousandths} end), 0)`.mapWith(Number),
+      })
+      .from(stockMovements)
+      .where(eq(stockMovements.productId, productId))
+      .get();
+    return row?.total ?? 0;
+  }
+
   return {
     registerProduct(input) {
       const parsed = newProductSchema.safeParse(input);
@@ -87,8 +137,48 @@ export function createStock(db: Db, { now }: { now: () => Date }): Stock {
         .where(eq(products.id, productId))
         .get();
       if (!product) return { ok: false, reason: 'product-not-found' };
-      // No Stock Movements can be recorded yet, so every Product's Stock Level is zero.
-      return { ok: true, product, stockLevel: 0 };
+      return {
+        ok: true,
+        product,
+        stockLevel: fromThousandths(stockLevelThousandths(productId)),
+      };
+    },
+
+    recordReceipt(id, input, recordedBy) {
+      const productId = parseProductId(id);
+      if (productId === null || !productExists(productId)) {
+        return { ok: false, reason: 'product-not-found' };
+      }
+
+      const parsed = newMovementSchema.safeParse(input);
+      if (!parsed.success) return { ok: false, reason: 'invalid', error: parsed.error };
+      const { quantity: quantityThousandths, note } = parsed.data;
+
+      const [row] = db
+        .insert(stockMovements)
+        .values({
+          productId,
+          type: 'receipt',
+          quantityThousandths,
+          note: note || null,
+          recordedBy: recordedBy.id,
+          recordedAt: now(),
+        })
+        .returning()
+        .all();
+      if (!row) throw new Error('Insert returned no row');
+
+      return {
+        ok: true,
+        movement: {
+          id: row.id,
+          type: row.type,
+          quantity: fromThousandths(row.quantityThousandths),
+          note: row.note,
+          recordedAt: row.recordedAt,
+          recordedBy: { id: recordedBy.id, name: recordedBy.name },
+        },
+      };
     },
   };
 }

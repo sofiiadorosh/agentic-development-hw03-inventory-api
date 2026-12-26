@@ -7,6 +7,7 @@ import { createSessionStore } from './auth/sessions.js';
 import type { Db } from './db/client.js';
 import { createEmployeesRouter } from './employees/employees.router.js';
 import { createHealthRouter } from './health/health.router.js';
+import { createMovementsRouter } from './stock/movements.router.js';
 import { createProductsRouter } from './stock/products.router.js';
 import { createStock } from './stock/stock.js';
 
@@ -35,6 +36,7 @@ export function createApp({
   app.use(createLogoutRouter(sessions));
   app.use(createEmployeesRouter(db));
   app.use(createProductsRouter(stock));
+  app.use(createMovementsRouter(stock));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });

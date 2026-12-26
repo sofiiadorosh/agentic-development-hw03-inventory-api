@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. An Express server with a SQLite database (via Drizzle), Employee sign-in with server-side Sessions, Product registration, automated tests and a health check.
+Inventory tracking API for a small shop. An Express server with a SQLite database (via Drizzle), Employee sign-in with server-side Sessions, Product registration, Receipts, automated tests and a health check.
 
 ## Stack
 
@@ -185,6 +185,31 @@ Returns one Product with its current Stock Level.
 - `200 { "id", "name", "sku", "unit", "stockLevel": number }`
 - `404 { "error": "Product not found" }` for an unknown id, and for an id that is not a positive integer
 
+The Stock Level is not stored: it is computed on each read as the sum of the Product's Receipts minus the sum of its Write-offs (see `docs/adr/0002-stock-level-derived-from-append-only-movements.md`).
+
+### `POST /products/:id/receipts`
+
+Records a Receipt: goods of the Product coming into the warehouse. The Product's Stock Level grows by the quantity. Stock Movements are never edited or deleted; a mistake is corrected with a compensating movement.
+
+Body: `{ "quantity": number, "note"?: string }`.
+
+- `quantity`: a JSON number greater than zero, in the Product's Unit, with at most 3 decimal places (`2.5`, `0.125`). A quantity with more decimal places is rejected, never rounded. Quantities add up exactly: Receipts of `0.1` and `0.2` give a Stock Level of `0.3`
+- `note`: optional, trimmed, at most 500 characters, for example a delivery note number. Missing or empty after trimming, it is stored as no note
+
+The Employee and the time are not taken from the body: the movement is recorded in the name of the Employee whose token sent the request, at the time the server received it.
+
+- `201 { "id", "type": "receipt", "quantity": number, "note": string | null, "recordedAt": ISO-8601 string, "recordedBy": { "id", "name" } }`
+- `404 { "error": "Product not found" }` for an unknown Product
+- `400 { "error": "Validation failed", "details": ... }` for a malformed body or an invalid quantity. Nothing is recorded
+- `401 { "error": "Unauthorized" }` without a valid token. Nothing is recorded
+
+```sh
+curl -X POST http://localhost:3000/products/1/receipts \
+  -H 'Authorization: Bearer <token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"quantity":2.5,"note":"Delivery note 4711"}'
+```
+
 ## Project structure
 
 ```
@@ -196,7 +221,7 @@ src/
   health/         # GET /health
   auth/           # password hashing, credentials, Sessions, login, logout, /auth/me, authentication middleware
   employees/      # Employee shape, employee creation module, POST /employees and the employee:create CLI
-  stock/          # Units, the stock module (Product registration and lookup) and the /products routes
+  stock/          # Units, quantities, the stock module (Products, Receipts, Stock Level) and its routes
   test/           # shared test helpers (not part of the build)
 drizzle/          # generated SQL migrations
 ```
