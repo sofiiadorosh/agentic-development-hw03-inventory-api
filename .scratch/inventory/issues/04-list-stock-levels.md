@@ -1,6 +1,6 @@
 # 04: List Stock Levels of all Products
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** 02-record-receipt
 
