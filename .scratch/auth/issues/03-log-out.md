@@ -1,6 +1,6 @@
 # 03: Log out
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** 02-sign-in-and-default-deny
 
