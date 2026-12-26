@@ -1,6 +1,6 @@
 # 04: Add an Employee through the API
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** 01-create-employee-cli, 02-sign-in-and-default-deny
 
