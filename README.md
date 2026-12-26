@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. An Express server with a SQLite database (via Drizzle), Employee sign-in with server-side Sessions, automated tests and a health check. No inventory endpoints yet.
+Inventory tracking API for a small shop. An Express server with a SQLite database (via Drizzle), Employee sign-in with server-side Sessions, Product registration, automated tests and a health check.
 
 ## Stack
 
@@ -144,6 +144,47 @@ curl -X POST http://localhost:3000/employees \
   -d '{"email":"taras@shop.com","name":"Taras","password":"..."}'
 ```
 
+### `POST /products`
+
+Registers a Product. A new Product starts with a Stock Level of zero.
+
+Body: `{ "name": string, "sku": string, "unit": string }`.
+
+- `name`: required, trimmed, 1 to 200 characters after trimming. Two Products may share a name if their SKUs differ
+- `sku`: required, stored trimmed and in uppercase, and unique regardless of letter case and surrounding spaces (`"AB-1"`, `"ab-1"` and `" AB-1 "` are the same SKU)
+- `unit`: one of the Units below, written exactly as listed
+
+| Unit   | Meaning     |
+| ------ | ----------- |
+| `pcs`  | pieces      |
+| `kg`   | kilograms   |
+| `g`    | grams       |
+| `l`    | litres      |
+| `ml`   | millilitres |
+| `m`    | metres      |
+| `pack` | packs       |
+
+Responses:
+
+- `201 { "id", "name", "sku", "unit" }`, with the SKU as stored
+- `409 { "error": "SKU already in use" }` when another Product has the same SKU, in any letter case
+- `400 { "error": "Validation failed", "details": ... }` for a malformed body or an unknown Unit
+- `401 { "error": "Unauthorized" }` without a valid token. Nothing is created
+
+```sh
+curl -X POST http://localhost:3000/products \
+  -H 'Authorization: Bearer <token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Wheat flour","sku":"fl-1","unit":"kg"}'
+```
+
+### `GET /products/:id`
+
+Returns one Product with its current Stock Level.
+
+- `200 { "id", "name", "sku", "unit", "stockLevel": number }`
+- `404 { "error": "Product not found" }` for an unknown id, and for an id that is not a positive integer
+
 ## Project structure
 
 ```
@@ -155,8 +196,9 @@ src/
   health/         # GET /health
   auth/           # password hashing, credentials, Sessions, login, logout, /auth/me, authentication middleware
   employees/      # Employee shape, employee creation module, POST /employees and the employee:create CLI
+  stock/          # Units, the stock module (Product registration and lookup) and the /products routes
   test/           # shared test helpers (not part of the build)
 drizzle/          # generated SQL migrations
 ```
 
-New features go in their own folder under `src/` (for example `src/products/`).
+New features go in their own folder under `src/` (for example `src/stock/`).

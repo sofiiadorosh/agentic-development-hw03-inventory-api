@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Db } from '../db/client.js';
+import { isUniqueViolation } from '../db/errors.js';
 import { employees } from '../db/schema.js';
 import { hashPassword } from '../auth/password.js';
 import { employeeColumns, employeeEmailSchema, type Employee } from './employee.js';
@@ -38,11 +39,4 @@ export async function createEmployee(db: Db, input: unknown): Promise<CreateEmpl
     if (isUniqueViolation(err)) return { ok: false, reason: 'email-in-use' };
     throw err;
   }
-}
-
-function isUniqueViolation(err: unknown): boolean {
-  for (let e: unknown = err; e instanceof Error; e = e.cause) {
-    if ((e as { code?: unknown }).code === 'SQLITE_CONSTRAINT_UNIQUE') return true;
-  }
-  return false;
 }
