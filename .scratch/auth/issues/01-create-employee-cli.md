@@ -1,6 +1,6 @@
 # 01: Create the first Employee from the command line
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** None (can start immediately)
 
