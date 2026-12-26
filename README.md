@@ -50,7 +50,9 @@ Tables are defined in `src/db/schema.ts`. After changing it, run `npm run db:gen
 
 ## Creating an Employee
 
-There is no public sign-up. To create the first Employee, run this on the server:
+There is no public sign-up. The first Employee is created with a script on the server. After that, any signed-in Employee can add colleagues with [`POST /employees`](#post-employees).
+
+To create the first Employee, run this on the server:
 
 ```sh
 npm run build      # once, if dist/ is not there yet
@@ -124,6 +126,24 @@ curl -X POST http://localhost:3000/auth/logout \
   -H 'Authorization: Bearer <token>'
 ```
 
+### `POST /employees`
+
+Adds an Employee. Only a signed-in Employee can do this: there is no public sign-up. The new Employee can sign in through `POST /auth/login` straight away.
+
+Body: `{ "email": string, "name": string, "password": string }`. The same rules apply as for the `employee:create` script: the email is stored in lowercase, the name must not be empty, and the password must be at least 8 characters.
+
+- `201 { "id", "email", "name" }`. The response never includes the password or its hash
+- `409 { "error": "Email already in use" }` when the email is taken, in any letter case
+- `400 { "error": "Validation failed", "details": ... }` for a malformed body
+- `401 { "error": "Unauthorized" }` without a valid token. Nothing is created
+
+```sh
+curl -X POST http://localhost:3000/employees \
+  -H 'Authorization: Bearer <token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"taras@shop.com","name":"Taras","password":"..."}'
+```
+
 ## Project structure
 
 ```
@@ -134,7 +154,7 @@ src/
   db/             # database client and Drizzle schema
   health/         # GET /health
   auth/           # password hashing, credentials, Sessions, login, logout, /auth/me, authentication middleware
-  employees/      # Employee shape, employee creation module and the employee:create CLI
+  employees/      # Employee shape, employee creation module, POST /employees and the employee:create CLI
   test/           # shared test helpers (not part of the build)
 drizzle/          # generated SQL migrations
 ```

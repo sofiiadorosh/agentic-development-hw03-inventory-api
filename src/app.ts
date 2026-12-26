@@ -5,6 +5,7 @@ import { createLogoutRouter } from './auth/logout.router.js';
 import { createMeRouter } from './auth/me.router.js';
 import { createSessionStore } from './auth/sessions.js';
 import type { Db } from './db/client.js';
+import { createEmployeesRouter } from './employees/employees.router.js';
 import { createHealthRouter } from './health/health.router.js';
 
 export interface AppDependencies {
@@ -29,6 +30,7 @@ export function createApp({
 
   app.use(createMeRouter());
   app.use(createLogoutRouter(sessions));
+  app.use(createEmployeesRouter(db));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });
