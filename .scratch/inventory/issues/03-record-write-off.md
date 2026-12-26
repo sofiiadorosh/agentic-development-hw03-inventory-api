@@ -1,6 +1,6 @@
 # 03: Record a Write-off without going below zero
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** 02-record-receipt
 
