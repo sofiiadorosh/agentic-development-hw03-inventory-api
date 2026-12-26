@@ -1,6 +1,6 @@
 # 02: Record a Receipt
 
-Status: ready-for-agent
+Status: done
 
 **Blocked by:** 01-register-product
 
