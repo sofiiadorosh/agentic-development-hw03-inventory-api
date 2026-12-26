@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import { authenticate } from './auth/authenticate.js';
 import { createLoginRouter } from './auth/login.router.js';
+import { createLogoutRouter } from './auth/logout.router.js';
 import { createMeRouter } from './auth/me.router.js';
 import { createSessionStore } from './auth/sessions.js';
 import type { Db } from './db/client.js';
@@ -27,6 +28,7 @@ export function createApp({
   app.use(express.json());
 
   app.use(createMeRouter());
+  app.use(createLogoutRouter(sessions));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });

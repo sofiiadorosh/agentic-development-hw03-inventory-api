@@ -102,6 +102,68 @@ describe('authentication', () => {
     });
   });
 
+  describe('POST /auth/logout', () => {
+    function logout(token: string) {
+      return request(app).post('/auth/logout').set('Authorization', `Bearer ${token}`);
+    }
+
+    it('ends the Session and answers 204 with no body', async () => {
+      const token = await signIn(app);
+
+      const response = await logout(token);
+
+      expect(response.status).toBe(204);
+      expect(response.text).toBe('');
+      const me = await getAs(app, '/auth/me', token);
+      expect(me.status).toBe(401);
+      expect(me.body).toEqual({ error: 'Unauthorized' });
+    });
+
+    it('rejects a second logout with the same token', async () => {
+      const token = await signIn(app);
+      await logout(token);
+
+      const response = await logout(token);
+
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({ error: 'Unauthorized' });
+    });
+
+    it("keeps the Employee's other Sessions working", async () => {
+      const scanner = await signIn(app);
+      const laptop = await signIn(app);
+
+      await logout(scanner);
+
+      const response = await getAs(app, '/auth/me', laptop);
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ id: 1, email: 'olena@shop.com', name: 'Olena' });
+    });
+
+    it('rejects a logout without a token', async () => {
+      const response = await request(app).post('/auth/logout');
+
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({ error: 'Unauthorized' });
+    });
+
+    it('rejects a logout with a token that was never issued', async () => {
+      const response = await logout('bm90LWEtcmVhbC10b2tlbg');
+
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({ error: 'Unauthorized' });
+    });
+
+    it('leaves the Session working after a rejected logout', async () => {
+      const token = await signIn(app);
+      await request(app).post('/auth/logout');
+
+      const response = await getAs(app, '/auth/me', token);
+
+      expect(response.status).toBe(200);
+    });
+  });
+
   describe('Session expiry', () => {
     it('accepts the token just before the Session expires', async () => {
       const token = await signIn(app);

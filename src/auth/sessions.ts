@@ -17,9 +17,15 @@ export interface NewSession {
   expiresAt: Date;
 }
 
+export interface ActiveSession {
+  sessionId: number;
+  employee: Employee;
+}
+
 export interface SessionStore {
   start(employeeId: number): NewSession;
-  findEmployeeOrDeleteExpired(token: string): Employee | null;
+  findActiveSessionOrDeleteExpired(token: string): ActiveSession | null;
+  end(sessionId: number): void;
 }
 
 export function createSessionStore(db: Db, { ttlHours, now }: SessionPolicy): SessionStore {
@@ -36,7 +42,7 @@ export function createSessionStore(db: Db, { ttlHours, now }: SessionPolicy): Se
       return { token, expiresAt };
     },
 
-    findEmployeeOrDeleteExpired(token) {
+    findActiveSessionOrDeleteExpired(token) {
       const row = db
         .select({
           session: { id: sessions.id, expiresAt: sessions.expiresAt },
@@ -53,7 +59,11 @@ export function createSessionStore(db: Db, { ttlHours, now }: SessionPolicy): Se
         return null;
       }
 
-      return row.employee;
+      return { sessionId: row.session.id, employee: row.employee };
+    },
+
+    end(sessionId) {
+      db.delete(sessions).where(eq(sessions.id, sessionId)).run();
     },
   };
 }

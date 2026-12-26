@@ -75,11 +75,11 @@ Every endpoint except `GET /health` and `POST /auth/login` requires a valid Sess
 Authorization: Bearer <token>
 ```
 
-A missing header, another scheme, or an unknown or expired token gets `401 { "error": "Unauthorized" }`. This also applies to routes that don't exist: an unknown route answers `401` without a token and `404 { "error": "Not Found" }` with a valid one.
+A missing header, another scheme, or an unknown, logged-out or expired token gets `401 { "error": "Unauthorized" }`. This also applies to routes that don't exist: an unknown route answers `401` without a token and `404 { "error": "Not Found" }` with a valid one.
 
 A Session lasts `SESSION_TTL_HOURS` (default 8) from login. Using it does not extend it. Each login creates a new Session and leaves the Employee's other Sessions working, so an Employee can be signed in on several devices at once. The database stores only the SHA-256 hash of each token.
 
-New routers mounted in `createApp` after the `authenticate` middleware are protected automatically. Their handlers get the signed-in Employee with `currentEmployee(req)` from `src/auth/authenticate.ts`.
+New routers mounted in `createApp` after the `authenticate` middleware are protected automatically. Their handlers get the signed-in Employee with `currentEmployee(req)` and the id of the current Session with `currentSessionId(req)`, both from `src/auth/authenticate.ts`.
 
 ## Endpoints
 
@@ -112,6 +112,18 @@ Returns the signed-in Employee.
 
 - `200 { "id", "email", "name" }`
 
+### `POST /auth/logout`
+
+Ends the Session whose token came with the request. The Employee's other Sessions, for example on other devices, keep working.
+
+- `204` with no body
+- After logout the same token gets `401 { "error": "Unauthorized" }` everywhere, including a second logout
+
+```sh
+curl -X POST http://localhost:3000/auth/logout \
+  -H 'Authorization: Bearer <token>'
+```
+
 ## Project structure
 
 ```
@@ -121,7 +133,7 @@ src/
   config.ts       # environment variables, validated with zod
   db/             # database client and Drizzle schema
   health/         # GET /health
-  auth/           # password hashing, credentials, Sessions, login, /auth/me, authentication middleware
+  auth/           # password hashing, credentials, Sessions, login, logout, /auth/me, authentication middleware
   employees/      # Employee shape, employee creation module and the employee:create CLI
   test/           # shared test helpers (not part of the build)
 drizzle/          # generated SQL migrations
